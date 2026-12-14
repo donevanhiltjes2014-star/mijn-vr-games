@@ -1,0 +1,539 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My VR Game</title>
+  <script src="https://aframe.io/releases/1.7.1/aframe.min.js"></script>
+  <style>
+    body { margin: 0; font-family: Arial, sans-serif; }
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 10;
+      color: white;
+      background: #222b;
+      padding: 12px;
+      border-radius: 12px;
+      max-width: 290px;
+    }
+    #ragdollBtn {
+      background: #ff477e;
+      color: white;
+      border: 0;
+      border-radius: 10px;
+      padding: 12px 18px;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+
+<div id="hud">
+  <b>VR TESTKAMER</b>
+  <div>Quest: duw je handen laag om te bewegen.</div>
+  <div>Druk op B op je rechtercontroller voor ragdoll.</div>
+  <div>Computer: gebruik WASD en R.</div>
+  <button id="ragdollBtn">RAGDOLL!</button>
+  <div id="status">Klaar om te spelen!</div>
+</div>
+
+<script>
+AFRAME.registerComponent('gorilla-locomotion', {
+  init: function () {
+    this.previous = [null, null];
+    this.keys = {};
+
+    this.left = document.querySelector('#leftController');
+    this.right = document.querySelector('#rightController');
+
+    this.keyDown = (e) => {
+      this.keys[e.code] = true;
+      if (e.code === 'KeyR') this.ragdoll();
+    };
+
+    this.keyUp = (e) => {
+      this.keys[e.code] = false;
+    };
+
+    document.addEventListener('keydown', this.keyDown);
+    document.addEventListener('keyup', this.keyUp);
+
+    this.onB = () => this.ragdoll();
+    if (this.right) {
+      this.right.addEventListener('bbuttondown', this.onB);
+    }
+  },
+
+  ragdoll: function () {
+    const manager = this.el.sceneEl.components['game-manager'];
+    if (manager) manager.startRagdoll('button');
+  },
+
+  tick: function (time, delta) {
+    const manager = this.el.sceneEl.components['game-manager'];
+    if (manager && manager.isRagdolled) return;
+
+    const movement = new THREE.Vector3();
+
+    const hands = [this.left, this.right];
+
+    hands.forEach((hand, index) => {
+      if (!hand || !hand.object3D) return;
+
+      const local = hand.object3D.position.clone();
+
+      if (!this.previous[index]) {
+        this.previous[index] = local.clone();
+        return;
+      }
+
+      const change = local.clone().sub(this.previous[index]);
+      this.previous[index].copy(local);
+
+      const world = new THREE.Vector3();
+      hand.object3D.getWorldPosition(world);
+
+      // Virtueel vloercontact en contact met de kamerwanden.
+      const touchingFloor = world.y < 1.05;
+      const touchingWall =
+        Math.abs(world.x) > 7.2 ||
+        Math.abs(world.z) > 7.2;
+
+      if (touchingFloor || touchingWall) {
+        change.applyQuaternion(this.el.object3D.quaternion);
+        movement.addScaledVector(change, -1.15);
+      }
+    });
+
+    // Beperk een plotselinge beweging per frame.
+    movement.clampLength(0, 0.25);
+
+    const position = this.el.object3D.position;
+    position.add(movement);
+
+    // Computerbesturing om de testkamer te proberen.
+    const seconds = Math.min(delta / 1000, 0.05);
+    const speed = seconds * 3.5;
+
+    const forward = new THREE.Vector3(0, 0, -1);
+    forward.applyQuaternion(this.el.object3D.quaternion);
+
+    const right = new THREE.Vector3(1, 0, 0);
+    right.applyQuaternion(this.el.object3D.quaternion);
+
+    if (this.keys['KeyW']) position.addScaledVector(forward, speed);
+    if (this.keys['KeyS']) position.addScaledVector(forward, -speed);
+    if (this.keys['KeyA']) position.addScaledVector(right, -speed);
+    if (this.keys['KeyD']) position.addScaledVector(right, speed);
+
+    position.x = THREE.MathUtils.clamp(position.x, -7, 7);
+    position.z = THREE.MathUtils.clamp(position.z, -7, 7);
+    position.y = Math.max(0, Math.min(3, position.y));
+  }
+});
+
+
+AFRAME.registerComponent('gorilla-arms', {
+  init: function () {
+    this.left = document.querySelector('#leftController');
+    this.right = document.querySelector('#rightController');
+
+    this.leftArm = document.querySelector('#leftArm');
+    this.rightArm = document.querySelector('#rightArm');
+
+    this.leftHand = document.querySelector('#leftHand');
+    this.rightHand = document.querySelector('#rightHand');
+  },
+
+  tick: function () {
+    if (!this.left || !this.right) return;
+
+    const updateArm = (controller, arm, hand, side) => {
+      if (!controller.object3D) return;
+
+      const handPosition = controller.object3D.position.clone();
+      hand.object3D.position.copy(handPosition);
+
+      const shoulder = new THREE.Vector3(
+        side === 'left' ? -0.32 : 0.32,
+        1.12,
+        0
+      );
+
+      const direction = handPosition.clone().sub(shoulder);
+      const length = Math.max(0.1, direction.length());
+
+      arm.object3D.position.copy(
+        shoulder.clone().add(handPosition).multiplyScalar(0.5)
+      );
+
+      arm.object3D.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        direction.normalize()
+      );
+
+      arm.object3D.scale.set(1, length, 1);
+    };
+
+    updateArm(this.left, this.leftArm, this.leftHand, 'left');
+    updateArm(this.right, this.rightArm, this.rightHand, 'right');
+  }
+});
+
+
+AFRAME.registerComponent('game-manager', {
+  init: function () {
+    this.rig = document.querySelector('#playerRig');
+    this.avatar = document.querySelector('#avatar');
+    this.pieces = [];
+    this.isRagdolled = false;
+    this.respawnAt = 0;
+
+    document.querySelector('#ragdollBtn').addEventListener(
+      'click',
+      () => this.startRagdoll('button')
+    );
+  },
+
+  setStatus: function (message) {
+    document.querySelector('#status').textContent = message;
+  },
+
+  startRagdoll: function (reason) {
+    if (this.isRagdolled) return;
+
+    this.isRagdolled = true;
+    this.avatar.setAttribute('visible', false);
+
+    const partIds = [
+      '#playerBody',
+      '#playerHead',
+      '#leftArm',
+      '#rightArm',
+      '#leftHand',
+      '#rightHand'
+    ];
+
+    partIds.forEach((id) => {
+      const source = document.querySelector(id);
+      if (!source || !source.object3D) return;
+
+      source.object3D.updateWorldMatrix(true, false);
+
+      const position = new THREE.Vector3();
+      const rotation = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+
+      source.object3D.getWorldPosition(position);
+      source.object3D.getWorldQuaternion(rotation);
+      source.object3D.getWorldScale(scale);
+
+      const euler = new THREE.Euler().setFromQuaternion(rotation);
+
+      const copy = source.cloneNode(false);
+      copy.removeAttribute('id');
+
+      copy.setAttribute('position', {
+        x: position.x,
+        y: position.y,
+        z: position.z
+      });
+
+      copy.setAttribute('rotation', {
+        x: THREE.MathUtils.radToDeg(euler.x),
+        y: THREE.MathUtils.radToDeg(euler.y),
+        z: THREE.MathUtils.radToDeg(euler.z)
+      });
+
+      copy.setAttribute('scale', {
+        x: scale.x,
+        y: scale.y,
+        z: scale.z
+      });
+
+      this.el.appendChild(copy);
+
+      if (id === '#playerBody') {
+        copy.object3D.scale.y *= 0.55;
+      }
+
+      this.pieces.push({
+        el: copy,
+        velocity: new THREE.Vector3(
+          (Math.random() - 0.5) * 5,
+          2 + Math.random() * 4,
+          (Math.random() - 0.5) * 5
+        ),
+        spin: new THREE.Vector3(
+          Math.random() * 9,
+          Math.random() * 9,
+          Math.random() * 9
+        ),
+        age: 0,
+        life: 2.5
+      });
+    });
+
+    const p = this.rig.object3D.position;
+    this.spawnConfetti(p.x, p.y + 1, p.z);
+
+    this.setStatus(
+      reason === 'grinder'
+        ? 'SQUISH! Je wordt opnieuw gespawned!'
+        : 'RAGDOLL! Terug naar de start!'
+    );
+
+    this.respawnAt = performance.now() + 2300;
+  },
+
+  spawnConfetti: function (x, y, z) {
+    const colors = [
+      '#ff477e', '#ffe14d', '#40d9ff',
+      '#9b63ff', '#64ed8a', '#ff9d42'
+    ];
+
+    for (let i = 0; i < 22; i++) {
+      const box = document.createElement('a-box');
+
+      box.setAttribute('width', 0.12);
+      box.setAttribute('height', 0.12);
+      box.setAttribute('depth', 0.12);
+      box.setAttribute('color', colors[i % colors.length]);
+
+      box.setAttribute('position', {
+        x: x + (Math.random() - 0.5) * 0.8,
+        y: y + Math.random() * 0.5,
+        z: z + (Math.random() - 0.5) * 0.8
+      });
+
+      this.el.appendChild(box);
+
+      this.pieces.push({
+        el: box,
+        velocity: new THREE.Vector3(
+          (Math.random() - 0.5) * 5,
+          2 + Math.random() * 4,
+          (Math.random() - 0.5) * 5
+        ),
+        spin: new THREE.Vector3(4, 5, 6),
+        age: 0,
+        life: 1.3
+      });
+    }
+  },
+
+  tick: function (time, delta) {
+    const dt = Math.min(delta / 1000, 0.05);
+
+    // Lichte physics voor de losse ragdoll-onderdelen.
+    for (let i = this.pieces.length - 1; i >= 0; i--) {
+      const piece = this.pieces[i];
+      piece.age += dt;
+
+      const object = piece.el.object3D;
+      piece.velocity.y -= 9.8 * dt;
+      object.position.addScaledVector(piece.velocity, dt);
+
+      object.rotation.x += piece.spin.x * dt;
+      object.rotation.y += piece.spin.y * dt;
+      object.rotation.z += piece.spin.z * dt;
+
+      if (object.position.y < 0.08) {
+        object.position.y = 0.08;
+        piece.velocity.y = Math.abs(piece.velocity.y) * 0.25;
+        piece.velocity.x *= 0.75;
+        piece.velocity.z *= 0.75;
+        piece.spin.multiplyScalar(0.88);
+      }
+
+      if (piece.age > piece.life) {
+        if (piece.el.parentNode) {
+          piece.el.parentNode.removeChild(piece.el);
+        }
+        this.pieces.splice(i, 1);
+      }
+    }
+
+    if (this.isRagdolled) {
+      if (performance.now() >= this.respawnAt) {
+        this.rig.object3D.position.set(0, 0, 5);
+        this.rig.object3D.rotation.set(0, 0, 0);
+        this.avatar.setAttribute('visible', true);
+        this.isRagdolled = false;
+        this.setStatus('Je bent terug! Veel plezier!');
+      }
+      return;
+    }
+
+    // Grinder-zone: tussen de draaiende rollers.
+    const p = this.rig.object3D.position;
+
+    if (
+      p.z < -4.8 &&
+      p.z > -6.7 &&
+      Math.abs(p.x) < 1.35 &&
+      p.y < 1.2
+    ) {
+      this.startRagdoll('grinder');
+    }
+  }
+});
+</script>
+
+<a-scene
+  game-manager
+  renderer="antialias: true; colorManagement: true"
+  vr-mode-ui="enabled: true"
+  background="color: #82d9ff">
+
+  <a-sky color="#82d9ff"></a-sky>
+
+  <!-- Vloer -->
+  <a-plane
+    rotation="-90 0 0"
+    width="16"
+    height="16"
+    color="#63d879">
+  </a-plane>
+
+  <!-- Muren -->
+  <a-box position="0 2 -8" width="16" height="4" depth="0.3" color="#ff77b7"></a-box>
+  <a-box position="0 2 8" width="16" height="4" depth="0.3" color="#ffd65a"></a-box>
+  <a-box position="-8 2 0" width="0.3" height="4" depth="16" color="#65c9ff"></a-box>
+  <a-box position="8 2 0" width="0.3" height="4" depth="16" color="#a47aff"></a-box>
+
+  <!-- Startgebied -->
+  <a-box position="-4 0.5 0" width="2" height="1" depth="2" color="#ffb347"></a-box>
+  <a-box position="4 0.5 -1" width="2" height="1" depth="2" color="#54c8ff"></a-box>
+  <a-box position="0 0.35 -2.5" width="2" height="0.7" depth="1.5" color="#a76bff"></a-box>
+
+  <!-- Grinder waarschuwing -->
+  <a-plane
+    position="0 0.025 -5.8"
+    rotation="-90 0 0"
+    width="3"
+    height="2.5"
+    color="#ff5a4f">
+  </a-plane>
+
+  <a-text
+    value="GRINDER!"
+    position="0 2.7 -5.8"
+    align="center"
+    color="#ffffff"
+    width="5">
+  </a-text>
+
+  <!-- Draaiende rollers -->
+  <a-cylinder
+    position="-1.05 1.1 -5.8"
+    radius="0.58"
+    height="2.4"
+    color="#ed3949"
+    animation__spin="property: rotation.y; to: 0 360 0; dur: 1100; loop: true; easing: linear"
+    animation__move="property: position; to: -0.60 1.1 -5.8; dir: alternate; dur: 1100; loop: true">
+  </a-cylinder>
+
+  <a-cylinder
+    position="1.05 1.1 -5.8"
+    radius="0.58"
+    height="2.4"
+    color="#ff9e38"
+    animation__spin="property: rotation.y; to: 0 -360 0; dur: 1100; loop: true; easing: linear"
+    animation__move="property: position; to: 0.60 1.1 -5.8; dir: alternate; dur: 1100; loop: true">
+  </a-cylinder>
+
+  <!-- Speler zonder benen -->
+  <a-entity
+    id="playerRig"
+    position="0 0 5"
+    gorilla-locomotion
+    gorilla-arms>
+
+    <a-entity id="avatar">
+      <a-sphere
+        id="playerBody"
+        position="0 1.05 0"
+        radius="0.48"
+        scale="1.2 1 0.85"
+        color="#9b63ff">
+      </a-sphere>
+
+      <a-sphere
+        id="playerHead"
+        position="0 1.78 0"
+        radius="0.38"
+        color="#ffc49c">
+      </a-sphere>
+
+      <!-- Ogen -->
+      <a-sphere position="-0.14 1.84 -0.34" radius="0.055" color="#222222"></a-sphere>
+      <a-sphere position="0.14 1.84 -0.34" radius="0.055" color="#222222"></a-sphere>
+
+      <!-- Lange armen -->
+      <a-cylinder
+        id="leftArm"
+        position="-0.5 1.15 0"
+        radius="0.11"
+        height="1"
+        color="#ffc49c">
+      </a-cylinder>
+
+      <a-cylinder
+        id="rightArm"
+        position="0.5 1.15 0"
+        radius="0.11"
+        height="1"
+        color="#ffc49c">
+      </a-cylinder>
+
+      <!-- Handen -->
+      <a-sphere
+        id="leftHand"
+        position="-0.7 1.1 0"
+        radius="0.16"
+        color="#ffc49c">
+      </a-sphere>
+
+      <a-sphere
+        id="rightHand"
+        position="0.7 1.1 0"
+        radius="0.16"
+        color="#ffc49c">
+      </a-sphere>
+    </a-entity>
+
+    <!-- Camera -->
+    <a-camera
+      id="camera"
+      position="0 1.6 0"
+      look-controls
+      wasd-controls="enabled: false">
+    </a-camera>
+
+    <!-- Quest-controllers -->
+    <a-entity
+      id="leftController"
+      oculus-touch-controls="hand: left">
+    </a-entity>
+
+    <a-entity
+      id="rightController"
+      oculus-touch-controls="hand: right">
+    </a-entity>
+
+  </a-entity>
+
+  <!-- Licht -->
+  <a-light type="ambient" intensity="1.1"></a-light>
+  <a-light type="directional" position="2 6 3" intensity="1.1"></a-light>
+
+</a-scene>
+</body>
+</html>
